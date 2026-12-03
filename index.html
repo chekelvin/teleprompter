@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>主持提詞器 V1.1</title>
+<!-- V1.1：樣式全部內嵌，無需網絡即可使用；只有匯入 Word (.docx) 時才臨時載入解析庫 -->
+<style>
+  :root {
+    --bg: #09090b; --panel: #18181b; --panel2: #27272a; --line: #3f3f46; --line2: #27272a;
+    --text: #f4f4f5; --muted: #a1a1aa; --dim: #71717a;
+    --amber: #f59e0b; --amber2: #fbbf24; --green: #10b981; --red: #dc2626;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text); overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none;
+  }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: none; -webkit-tap-highlight-color: transparent; }
+  button:active { transform: scale(.96); }
+  svg { display: block; }
+
+  /* ---------- 提示條 ---------- */
+  #toast {
+    position: fixed; top: 16px; left: 50%; z-index: 100; pointer-events: none;
+    transform: translate(-50%, -80px); opacity: 0; transition: all .3s;
+    padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 500; color: #fff;
+    background: rgba(5,150,105,.95); box-shadow: 0 8px 24px rgba(0,0,0,.4); max-width: calc(100vw - 32px); text-align: center;
+  }
+  #toast.show { transform: translate(-50%, 0); opacity: 1; }
+  #toast.error { background: rgba(220,38,38,.95); }
+
+  /* ---------- 編輯畫面 ---------- */
+  #edit-view {
+    height: 100%; max-width: 900px; margin: 0 auto; padding: 20px 16px;
+    display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line2); }
+  .edit-head h1 { font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .edit-head h1 .ico { padding: 6px; background: rgba(245,158,11,.2); color: var(--amber2); border-radius: 8px; }
+  .edit-head p { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .btn-primary {
+    padding: 10px 18px; background: var(--amber); color: #09090b; font-weight: 700; border-radius: 12px;
+    display: flex; align-items: center; gap: 8px; white-space: nowrap; box-shadow: 0 8px 20px rgba(245,158,11,.2);
+  }
+  .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .tool {
+    display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; font-weight: 500; cursor: pointer;
+  }
+  .tool:hover { background: var(--panel2); }
+  .tool.danger.armed { background: rgba(220,38,38,.25); border-color: var(--red); color: #fecaca; }
+  .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; }
+  .tags span { color: var(--muted); }
+  .btn-tag { padding: 4px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
+  .btn-tag:hover { color: #fcd34d; background: rgba(245,158,11,.2); }
+  .editor-box {
+    flex: 1; min-height: 340px; display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--line2); border-radius: 16px; overflow: hidden;
+  }
+  .editor-box:focus-within { border-color: rgba(245,158,11,.6); }
+  #script-editor {
+    flex: 1; width: 100%; padding: 20px; background: transparent; border: none; outline: none; resize: none;
+    font-size: 17px; line-height: 1.7; -webkit-user-select: text; user-select: text;
+  }
+  #script-editor::placeholder { color: var(--dim); }
+  .stats {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 10px 16px;
+    background: rgba(9,9,11,.8); border-top: 1px solid var(--line2); font-size: 12px; color: var(--muted);
+  }
+  .stats strong { color: var(--text); }
+  .stats .amber { color: var(--amber2); }
+  .stats .hint { color: var(--dim); }
+
+  /* ---------- 提詞畫面 ---------- */
+  #prompter-view { position: fixed; inset: 0; z-index: 40; background: #000; display: none; overflow: hidden; touch-action: manipulation; }
+  #prompter-view.show { display: block; }
+
+  #guideline { position: absolute; left: 0; right: 0; top: 32%; z-index: 20; pointer-events: none; }
+  #guideline .bar { height: 2px; background: linear-gradient(to right, transparent, rgba(251,191,36,.6), transparent); }
+  #guideline .label {
+    position: absolute; right: 16px; top: -10px; font-size: 11px; font-family: ui-monospace, Menlo, monospace;
+    color: rgba(251,191,36,.8); background: rgba(0,0,0,.7); padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(245,158,11,.3);
+  }
+
+  #prompter-header {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 30; padding: 12px 16px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: linear-gradient(to bottom, rgba(0,0,0,.9), rgba(0,0,0,.4) 60%, transparent);
+    transition: transform .3s, opacity .3s;
+  }
+  .hdr-group { display: flex; align-items: center; gap: 8px; }
+  .chip {
+    padding: 6px 12px; background: rgba(24,24,27,.9); border: 1px solid rgba(63,63,70,.6); border-radius: 12px;
+    font-size: 13px; font-weight: 500; color: #d4d4d8; display: flex; align-items: center; gap: 6px;
+  }
+  .timer { font-family: ui-monospace, Menlo, monospace; }
+  .timer .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .timer.running .dot { animation: pulse 1.2s infinite; }
+  #prompter-timer { color: #34d399; font-weight: 700; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #wake-lock-badge {
+    display: none; font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(245,158,11,.1); color: #fcd34d; border: 1px solid rgba(245,158,11,.3);
+  }
+  #wake-lock-badge.on { display: inline-flex; }
+
+  #scroller { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; cursor: pointer; }
+  #scroller::-webkit-scrollbar { display: none; }
+  .spacer-top { height: 32vh; }
+  .spacer-bottom { height: 70vh; }
+  #content-wrapper { margin: 0 auto; padding: 0 24px; }
+  #content-wrapper.mirror-h { transform: scaleX(-1); }
+  #text-display { line-height: 1.6; letter-spacing: .03em; text-align: center; font-weight: 500; }
+  #text-display p { margin: .25em 0; }
+  #text-display .gap { height: .6em; }
+  #text-display.theme-yellow { color: #fde047; }
+  #text-display.theme-white { color: #fff; }
+  #text-display.theme-green { color: #34d399; }
+  .cue-tag {
+    display: inline-block; padding: 0 .25em; margin: 0 .15em; border-radius: 6px; font-size: .7em; vertical-align: middle;
+    background: rgba(234,179,8,.25); color: #facc15; font-weight: 700; border: 1px solid rgba(234,179,8,.5);
+  }
+  .cue-highlight { background: rgba(59,130,246,.3); color: #93c5fd; border-radius: 4px; padding: 0 4px; }
+
+  #progress-wrap { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(39,39,42,.6); z-index: 30; cursor: pointer; }
+  #progress { height: 100%; width: 0; background: var(--amber); }
+
+  #hud {
+    position: absolute; left: 50%; bottom: 16px; bottom: max(16px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); width: 95%; max-width: 680px; z-index: 30;
+    background: rgba(9,9,11,.92); border: 1px solid var(--line2); border-radius: 24px; padding: 14px;
+    box-shadow: 0 20px 50px rgba(0,0,0,.6); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    transition: transform .3s, opacity .3s;
+  }
+  #prompter-view.hud-hidden #hud { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
+  #prompter-view.hud-hidden #prompter-header { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+  #prompter-view.hud-hidden #guideline .label { display: none; }
+
+  /* 控制台收起後常駐的還原按鈕（觸控設備沒有鍵盤時亦可恢復） */
+  #btn-hud-restore {
+    position: absolute; right: 16px; bottom: 20px; bottom: max(20px, env(safe-area-inset-bottom)); z-index: 35;
+    width: 48px; height: 48px; border-radius: 50%; display: none; align-items: center; justify-content: center;
+    background: rgba(24,24,27,.55); border: 1px solid rgba(63,63,70,.6); color: rgba(212,212,216,.7);
+  }
+  #prompter-view.hud-hidden #btn-hud-restore { display: flex; }
+
+  .hud-row1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line2); }
+  .hud-left { display: flex; align-items: center; gap: 8px; }
+  #btn-toggle-play {
+    display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 16px; font-weight: 700;
+    background: var(--amber); color: #09090b; white-space: nowrap;
+  }
+  #btn-toggle-play.playing { background: #3f3f46; color: var(--amber2); }
+  .icon-btn { padding: 9px; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; color: #d4d4d8; }
+  .speed { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 320px; }
+  .speed .mid { flex: 1; display: flex; flex-direction: column; align-items: center; }
+  .speed input { width: 100%; accent-color: var(--amber); }
+  .speed .val { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: ui-monospace, Menlo, monospace; }
+  .speed .val b { color: var(--amber2); }
+  .sm-btn { padding: 6px; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; color: var(--muted); }
+  .hud-row2 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding-top: 12px; font-size: 12px; }
+  .ctl { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(24,24,27,.9); padding: 6px 10px; border-radius: 12px; border: 1px solid var(--line2); }
+  .ctl > span:first-child { color: var(--muted); white-space: nowrap; }
+  .ctl .grp { display: flex; align-items: center; gap: 6px; }
+  .pm { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; background: var(--panel2); border-radius: 6px; font-weight: 700; color: #d4d4d8; }
+  #font-size-val { min-width: 28px; text-align: center; font-family: ui-monospace, Menlo, monospace; }
+  #select-width { background: transparent; border: none; outline: none; color: var(--text); cursor: pointer; max-width: 100px; }
+  #select-width option { background: var(--panel); }
+  .dot-btn { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); }
+  .dot-btn.active { box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--amber); }
+  #btn-toggle-mirror { padding: 3px 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; font-size: 11px; }
+  #btn-toggle-mirror.on { background: rgba(245,158,11,.2); color: #fcd34d; border-color: rgba(245,158,11,.5); }
+  .keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 10px; color: var(--dim); margin-top: 8px; }
+
+  @media (max-width: 640px) {
+    .tools { grid-template-columns: 1fr; }
+    .edit-head { flex-wrap: wrap; }
+    .edit-head h1 { font-size: 19px; }
+    .hud-row2 { grid-template-columns: repeat(2, 1fr); }
+    .keys, #wake-lock-badge.on, #guideline .label { display: none; }
+    #btn-toggle-play { padding: 10px 14px; }
+    .chip { padding: 6px 10px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="toast"><span id="toast-msg">已就緒</span></div>
+
+<!-- ================= 視圖一：文稿編輯 ================= -->
+<div id="edit-view">
+  <header class="edit-head">
+    <div>
+      <h1>
+        <span class="ico"><svg width="22" height="22" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"/></svg></span>
+        主持提詞器 <small style="font-size:12px;color:var(--dim);font-weight:500">V1.1</small>
+      </h1>
+      <p>支援 iPad／手機觸控、Word (.docx) 匯入、翻頁筆控制；文稿自動保存於本機</p>
+    </div>
+    <button id="btn-start-prompt" class="btn-primary">
+      <svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      進入提詞模式
+    </button>
+  </header>
+
+  <div class="tools">
+    <label class="tool">
+      <svg width="20" height="20" fill="none" stroke="#60a5fa" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+      <span>匯入 Word (.docx)／TXT</span>
+      <input type="file" id="file-input" accept=".docx,.txt" hidden>
+    </label>
+    <button id="btn-load-sample" class="tool">
+      <svg width="20" height="20" fill="none" stroke="#34d399" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+      載入主持稿範本
+    </button>
+    <button id="btn-clean-text" class="tool danger">
+      <svg width="20" height="20" fill="none" stroke="#c084fc" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+      <span id="clean-text-label">清空文稿</span>
+    </button>
+  </div>
+
+  <div class="tags">
+    <span>快速插入提示標記：</span>
+    <button class="btn-tag" data-tag="[停頓 3 秒]">[停頓 3 秒]</button>
+    <button class="btn-tag" data-tag="[掌聲互動]">[掌聲互動]</button>
+    <button class="btn-tag" data-tag="[看大屏幕]">[看大屏幕]</button>
+    <button class="btn-tag" data-tag="[嘉賓入席]">[嘉賓入席]</button>
+  </div>
+
+  <div class="editor-box">
+    <textarea id="script-editor" placeholder="在此直接輸入或貼上主持稿，或按上方按鈕匯入 Word (.docx) 文件……"></textarea>
+    <div class="stats">
+      <div>字數：<strong id="stat-words">0</strong> 字　預計時長：<strong id="stat-time" class="amber">0 分 0 秒</strong>（按每分鐘 220 字，不計 [ ] 提示標記）</div>
+      <span class="hint">提詞時輕觸畫面任何位置即可播放／暫停</span>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 視圖二：提詞播放 ================= -->
+<div id="prompter-view">
+
+  <main id="scroller">
+    <div class="spacer-top"></div>
+    <div id="content-wrapper">
+      <div id="text-display"></div>
+    </div>
+    <div class="spacer-bottom"></div>
+  </main>
+
+  <div id="guideline"><div class="bar"></div><span class="label">視線基準線</span></div>
+
+  <header id="prompter-header">
+    <div class="hdr-group">
+      <button id="btn-exit-prompt" class="chip">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+        返回編輯
+      </button>
+      <div class="chip timer" id="timer-chip">
+        <span class="dot"></span>
+        <span id="prompter-timer">00:00</span>
+        <button id="btn-reset-timer" title="重設計時" style="color:var(--dim)">
+          <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.038 8.038 0 01-15.357-2m15.357 2H15"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="hdr-group">
+      <span id="wake-lock-badge">⚡ 屏幕常亮中</span>
+      <button id="btn-toggle-hud" class="chip">隱藏控制台</button>
+    </div>
+  </header>
+
+  <div id="progress-wrap"><div id="progress"></div></div>
+
+  <button id="btn-hud-restore" title="展開控制台">
+    <svg width="22" height="22" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+
+  <div id="hud">
+    <div class="hud-row1">
+      <div class="hud-left">
+        <button id="btn-toggle-play">
+          <span id="play-icon"></span>
+          <span id="play-text">開始滾動</span>
+        </button>
+        <button id="btn-scroll-top" class="icon-btn" title="返回開頭">
+          <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"/></svg>
+        </button>
+      </div>
+      <div class="speed">
+        <button id="btn-speed-minus" class="sm-btn"><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M20 12H4"/></svg></button>
+        <div class="mid">
+          <input type="range" id="speed-slider" min="1" max="100" value="28">
+          <span class="val">速度 <b id="speed-val">28</b></span>
+        </div>
+        <button id="btn-speed-plus" class="sm-btn"><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg></button>
+      </div>
+    </div>
+
+    <div class="hud-row2">
+      <div class="ctl">
+        <span>字號</span>
+        <div class="grp">
+          <button id="btn-font-minus" class="pm">−</button>
+          <span id="font-size-val">48</span>
+          <button id="btn-font-plus" class="pm">+</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span>文字寬度</span>
+        <select id="select-width">
+          <option value="640px">窄</option>
+          <option value="960px">標準</option>
+          <option value="1280px">寬</option>
+          <option value="100%">全屏</option>
+        </select>
+      </div>
+      <div class="ctl">
+        <span>配色</span>
+        <div class="grp">
+          <button class="dot-btn" data-theme="yellow" style="background:#facc15" title="演播黃"></button>
+          <button class="dot-btn" data-theme="white" style="background:#fff" title="純白"></button>
+          <button class="dot-btn" data-theme="green" style="background:#34d399" title="護眼綠"></button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span>分光鏡像</span>
+        <button id="btn-toggle-mirror">正常</button>
+      </div>
+    </div>
+
+    <div class="keys">
+      <span>[空格] 播放／暫停</span>
+      <span>[↑ ↓] 加減速</span>
+      <span>[← → / PgUp PgDn] 後退／前進</span>
+      <span>[M] 鏡像</span>
+      <span>[H] 控制台</span>
+      <span>[Esc] 返回</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const SAMPLE_SCRIPT = `【開場環節】
+尊敬的各位領導、各位來賓，親愛的現場朋友們：
+大家，晚上好！ [掌聲互動]
+
+歡迎來到 2026 年度科技創新峰會暨榮耀盛典現場！
+我是今晚的主持人。
+
+今夜，在這座充滿智慧與未來氣息的殿堂裏，我們匯聚了來自各地的行業領袖、學術先鋒與青年創業者。
+[停頓 3 秒]
+
+在這個不確定性與巨大機遇並存的時代，創新，始終是驅動我們破浪前行的燈塔！
+[看大屏幕]
+
+回首過去一年，我們共同見證了前沿技術的突飛猛進與數智轉型的澎湃浪潮。
+接下來，讓我們通過一段大屏幕短片，共同開啟今晚的精彩篇章——
+掌聲有請！ [嘉賓入席]`;
+
+const STORE_KEY = 'teleprompter_v11';
+const GUIDE_RATIO = 0.32;   // 視線基準線位置（與 CSS 一致）
+const PX_PER_SPEED = 3.5;   // 每秒滾動像素 = 速度 × 3.5
+
+const ICON_PLAY  = '<svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg width="20" height="20" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+
+const state = {
+  isPlaying: false,
+  pos: 0,               // 以浮點數記錄捲動位置，避免低速時被瀏覽器取整吞掉
+  speed: 28,
+  fontSize: 48,
+  theme: 'yellow',
+  mirror: false,
+  width: '960px',
+  hudVisible: true,
+  timerSeconds: 0,
+  timerInterval: null,
+  lastTs: 0,
+  rafId: null,
+  wakeLock: null
+};
+
+const $ = id => document.getElementById(id);
+const editView = $('edit-view'), prompterView = $('prompter-view'), editor = $('script-editor');
+const scroller = $('scroller'), wrapper = $('content-wrapper'), display = $('text-display');
+const progressBar = $('progress'), toast = $('toast'), toastMsg = $('toast-msg');
+const speedSlider = $('speed-slider'), speedVal = $('speed-val');
+
+/* ---------- 本機保存 ---------- */
+function loadStore() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || null; } catch (e) { return null; }
+}
+let saveTimer = null;
+function saveStore() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        text: editor.value, speed: state.speed, fontSize: state.fontSize,
+        theme: state.theme, mirror: state.mirror, width: state.width
+      }));
+    } catch (e) { /* 私隱模式或空間不足時略過 */ }
+  }, 300);
+}
+
+/* ---------- 提示條 ---------- */
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  toastMsg.textContent = msg;
+  toast.classList.toggle('error', isError);
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2500);
+}
+
+/* ---------- 字數及時長（不計空白、標點及 [ ] 提示標記） ---------- */
+function updateStats() {
+  const text = editor.value.replace(/\[[^\]]*\]/g, '');
+  const cjk = (text.match(/[㐀-鿿豈-﫿]/g) || []).length;
+  const words = (text.match(/[A-Za-z0-9]+(?:['.-][A-Za-z0-9]+)*/g) || []).length;
+  const count = cjk + words;
+  $('stat-words').textContent = count;
+  const total = Math.round(count / 220 * 60);
+  $('stat-time').textContent = `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+}
+
+/* ---------- 渲染提詞文字 ---------- */
+function renderPrompter(raw) {
+  display.innerHTML = raw.split('\n').map(line => {
+    if (!line.trim()) return '<div class="gap"></div>';
+    let s = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    s = s.replace(/\[(.*?)\]/g, '<span class="cue-tag">[$1]</span>');
+    s = s.replace(/【(.*?)】/g, '<span class="cue-highlight">【$1】</span>');
+    return `<p>${s}</p>`;
+  }).join('');
+  applyStyles();
+}
+
+function applyStyles() {
+  display.className = 'theme-' + state.theme;
+  display.style.fontSize = state.fontSize + 'px';
+  $('font-size-val').textContent = state.fontSize;
+  wrapper.style.maxWidth = state.width;
+  wrapper.classList.toggle('mirror-h', state.mirror);
+  const mb = $('btn-toggle-mirror');
+  mb.textContent = state.mirror ? '水平鏡像' : '正常';
+  mb.classList.toggle('on', state.mirror);
+  document.querySelectorAll('.dot-btn').forEach(d => d.classList.toggle('active', d.dataset.theme === state.theme));
+  $('select-width').value = state.width;
+  speedSlider.value = state.speed;
+  speedVal.textContent = state.speed;
+}
+
+/* ---------- 捲動位置 ---------- */
+function maxScroll() { return Math.max(0, scroller.scrollHeight - scroller.clientHeight); }
+
+function setPos(v) {
+  state.pos = Math.max(0, Math.min(maxScroll(), v));
+  scroller.scrollTop = state.pos;
+  updateProgress();
+}
+
+function updateProgress() {
+  const m = maxScroll();
+  progressBar.style.width = (m > 0 ? Math.min(100, scroller.scrollTop / m * 100) : 0) + '%';
+}
+
+// 改字號／寬度時，保持基準線上正在讀的那一行不變
+function keepReadingPosition(change) {
+  const guide = scroller.clientHeight * GUIDE_RATIO;
+  const h = display.offsetHeight || 1;
+  const ratio = (state.pos + guide - display.offsetTop) / h;
+  change();
+  setPos(ratio * display.offsetHeight + display.offsetTop - guide);
+}
+
+// 手動拖動、觸控滑動時，同步浮點位置
+scroller.addEventListener('scroll', () => {
+  if (Math.abs(scroller.scrollTop - state.pos) > 1.5) state.pos = scroller.scrollTop;
+  updateProgress();
+}, { passive: true });
+
+/* ---------- 自動滾動引擎 ---------- */
+function loop(ts) {
+  const dt = state.lastTs ? Math.min(0.1, (ts - state.lastTs) / 1000) : 0;
+  state.lastTs = ts;
+  if (state.isPlaying) {
+    setPos(state.pos + state.speed * PX_PER_SPEED * dt);
+    if (state.pos >= maxScroll() - 1) {
+      setPlaying(false);
+      showToast('已到文稿結尾');
+    }
+  }
+  state.rafId = requestAnimationFrame(loop);
+}
+
+function setPlaying(on) {
+  state.isPlaying = on;
+  const btn = $('btn-toggle-play');
+  btn.classList.toggle('playing', on);
+  $('play-icon').innerHTML = on ? ICON_PAUSE : ICON_PLAY;
+  $('play-text').textContent = on ? '暫停滾動' : (state.pos > 0 ? '繼續滾動' : '開始滾動');
+  $('timer-chip').classList.toggle('running', on);
+  if (on) { state.lastTs = 0; startTimer(); } else { pauseTimer(); }
+}
+const togglePlay = () => setPlaying(!state.isPlaying);
+
+function setSpeed(v) {
+  state.speed = Math.max(1, Math.min(100, v));
+  speedSlider.value = state.speed;
+  speedVal.textContent = state.speed;
+  saveStore();
+}
+
+/* ---------- 計時器 ---------- */
+function renderTimer() {
+  const m = String(Math.floor(state.timerSeconds / 60)).padStart(2, '0');
+  const s = String(state.timerSeconds % 60).padStart(2, '0');
+  $('prompter-timer').textContent = `${m}:${s}`;
+}
+function startTimer() {
+  if (state.timerInterval) return;
+  state.timerInterval = setInterval(() => { state.timerSeconds++; renderTimer(); }, 1000);
+}
+function pauseTimer() { clearInterval(state.timerInterval); state.timerInterval = null; }
+function resetTimer() { pauseTimer(); state.timerSeconds = 0; renderTimer(); if (state.isPlaying) startTimer(); }
+
+/* ---------- 屏幕常亮 ---------- */
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || state.wakeLock) return;
+  try {
+    state.wakeLock = await navigator.wakeLock.request('screen');
+    $('wake-lock-badge').classList.add('on');
+    state.wakeLock.addEventListener('release', () => {
+      state.wakeLock = null;
+      $('wake-lock-badge').classList.remove('on');
+    });
+  } catch (e) { console.warn('無法鎖定屏幕常亮：', e); }
+}
+function releaseWakeLock() {
+  if (state.wakeLock) state.wakeLock.release();
+  state.wakeLock = null;
+  $('wake-lock-badge').classList.remove('on');
+}
+// 切換分頁或鎖屏返回後，系統會自動釋放常亮，需要重新申請
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && prompterView.classList.contains('show')) requestWakeLock();
+});
+
+/* ---------- 全屏 ---------- */
+function enterFullscreen() {
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fn) { try { const p = fn.call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+}
+function exitFullscreen() {
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  const fn = document.exitFullscreen || document.webkitExitFullscreen;
+  if (fsEl && fn) { try { const p = fn.call(document); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+}
+
+/* ---------- 進入／退出提詞 ---------- */
+function enterPrompter() {
+  const text = editor.value;
+  if (!text.trim()) { showToast('請先輸入或匯入主持稿', true); return; }
+  renderPrompter(text);
+  editView.style.display = 'none';
+  prompterView.classList.add('show');
+  enterFullscreen();
+  requestWakeLock();
+  resetTimer();
+  setPos(0);
+  setPlaying(false);
+  if (!state.rafId) state.rafId = requestAnimationFrame(loop);
+  showToast('已進入提詞模式，輕觸畫面即可播放／暫停');
+}
+
+function exitPrompter() {
+  setPlaying(false);
+  cancelAnimationFrame(state.rafId);
+  state.rafId = null;
+  releaseWakeLock();
+  exitFullscreen();
+  prompterView.classList.remove('show');
+  editView.style.display = '';
+}
+
+/* ---------- 控制台顯隱 ---------- */
+function setHud(visible) {
+  state.hudVisible = visible;
+  prompterView.classList.toggle('hud-hidden', !visible);
+  $('btn-toggle-hud').textContent = visible ? '隱藏控制台' : '展開控制台';
+}
+
+/* ---------- 匯入檔案 ---------- */
+let mammothLoading = null;
+function loadMammoth() {
+  if (window.mammoth) return Promise.resolve();
+  if (mammothLoading) return mammothLoading;
+  mammothLoading = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js';
+    s.onload = resolve;
+    s.onerror = () => { mammothLoading = null; reject(new Error('load failed')); };
+    document.head.appendChild(s);
+  });
+  return mammothLoading;
+}
+
+function setScript(text, msg) {
+  editor.value = text;
+  updateStats();
+  saveStore();
+  showToast(msg);
+}
+
+async function handleFile(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.docx')) {
+    try { await loadMammoth(); }
+    catch (err) { showToast('匯入 Word 需要網絡；離線時請改用 TXT 或直接貼上', true); return; }
+    try {
+      const buf = await file.arrayBuffer();
+      const result = await mammoth.extractRawText({ arrayBuffer: buf });
+      setScript(result.value.replace(/\n{3,}/g, '\n\n').trim(), `已匯入 Word：${file.name}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Word 檔案解析失敗，請確認格式', true);
+    }
+  } else if (name.endsWith('.txt')) {
+    const reader = new FileReader();
+    reader.onload = ev => setScript(ev.target.result, `已匯入文稿：${file.name}`);
+    reader.readAsText(file, 'utf-8');
+  } else {
+    showToast('請匯入 .docx 或 .txt 檔案', true);
+  }
+}
+
+/* ================= 事件綁定 ================= */
+editor.addEventListener('input', () => { updateStats(); saveStore(); });
+
+document.querySelectorAll('.btn-tag').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tag = btn.dataset.tag;
+    const pos = editor.selectionStart;
+    editor.value = editor.value.slice(0, pos) + ' ' + tag + ' ' + editor.value.slice(editor.selectionEnd);
+    editor.selectionStart = editor.selectionEnd = pos + tag.length + 2;
+    updateStats(); saveStore(); editor.focus();
+  });
+});
+
+$('btn-load-sample').addEventListener('click', () => {
+  const cur = editor.value.trim();
+  if (cur && cur !== SAMPLE_SCRIPT.trim() && !confirm('載入範本會取代現有文稿，確定嗎？')) return;
+  setScript(SAMPLE_SCRIPT, '已載入主持稿範本');
+});
+
+// 清空需按兩次確認，避免誤觸
+let clearArmed = null;
+$('btn-clean-text').addEventListener('click', () => {
+  const btn = $('btn-clean-text'), label = $('clean-text-label');
+  if (!clearArmed) {
+    if (!editor.value.trim()) return;
+    btn.classList.add('armed');
+    label.textContent = '再按一次確認清空';
+    clearArmed = setTimeout(() => { clearArmed = null; btn.classList.remove('armed'); label.textContent = '清空文稿'; }, 3000);
+    return;
+  }
+  clearTimeout(clearArmed); clearArmed = null;
+  btn.classList.remove('armed'); label.textContent = '清空文稿';
+  setScript('', '已清空文稿');
+});
+
+$('file-input').addEventListener('change', handleFile);
+$('btn-start-prompt').addEventListener('click', enterPrompter);
+$('btn-exit-prompt').addEventListener('click', exitPrompter);
+
+$('btn-toggle-play').addEventListener('click', togglePlay);
+scroller.addEventListener('click', togglePlay);
+
+$('btn-scroll-top').addEventListener('click', () => { setPos(0); setPlaying(false); });
+
+speedSlider.addEventListener('input', e => setSpeed(parseInt(e.target.value, 10)));
+$('btn-speed-plus').addEventListener('click', () => setSpeed(state.speed + 3));
+$('btn-speed-minus').addEventListener('click', () => setSpeed(state.speed - 3));
+
+function changeFont(delta) {
+  keepReadingPosition(() => {
+    state.fontSize = Math.max(20, Math.min(120, state.fontSize + delta));
+    applyStyles();
+  });
+  saveStore();
+}
+$('btn-font-plus').addEventListener('click', () => changeFont(4));
+$('btn-font-minus').addEventListener('click', () => changeFont(-4));
+
+$('select-width').addEventListener('change', e => {
+  keepReadingPosition(() => { state.width = e.target.value; applyStyles(); });
+  saveStore();
+});
+
+document.querySelectorAll('.dot-btn').forEach(dot => {
+  dot.addEventListener('click', () => { state.theme = dot.dataset.theme; applyStyles(); saveStore(); });
+});
+
+function toggleMirror() {
+  state.mirror = !state.mirror;
+  applyStyles(); saveStore();
+  showToast(state.mirror ? '已開啟水平鏡像（分光鏡模式）' : '已恢復正常顯示');
+}
+$('btn-toggle-mirror').addEventListener('click', toggleMirror);
+
+$('btn-toggle-hud').addEventListener('click', () => setHud(false));
+$('btn-hud-restore').addEventListener('click', () => setHud(true));
+$('btn-reset-timer').addEventListener('click', resetTimer);
+
+$('progress-wrap').addEventListener('click', e => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  setPos((e.clientX - rect.left) / rect.width * maxScroll());
+});
+
+// 鍵盤及翻頁筆（翻頁筆多數發出 PageUp／PageDown 或左右方向鍵）
+window.addEventListener('keydown', e => {
+  if (!prompterView.classList.contains('show')) return;
+  if (e.target && e.target.tagName === 'SELECT') return;
+  const jump = scroller.clientHeight * 0.25;
+  switch (e.code) {
+    case 'Space': e.preventDefault(); togglePlay(); break;
+    case 'ArrowUp': e.preventDefault(); setSpeed(state.speed + 4); break;
+    case 'ArrowDown': e.preventDefault(); setSpeed(state.speed - 4); break;
+    case 'ArrowLeft': case 'PageUp': e.preventDefault(); setPos(state.pos - jump); break;
+    case 'ArrowRight': case 'PageDown': e.preventDefault(); setPos(state.pos + jump); break;
+    case 'KeyM': toggleMirror(); break;
+    case 'KeyH': setHud(!state.hudVisible); break;
+    case 'Escape': exitPrompter(); break;
+  }
+});
+
+/* ---------- 初始化 ---------- */
+(function init() {
+  const saved = loadStore();
+  if (saved) {
+    editor.value = typeof saved.text === 'string' ? saved.text : SAMPLE_SCRIPT;
+    state.speed = saved.speed || state.speed;
+    state.fontSize = saved.fontSize || state.fontSize;
+    state.theme = saved.theme || state.theme;
+    state.mirror = !!saved.mirror;
+    state.width = saved.width || state.width;
+  } else {
+    editor.value = SAMPLE_SCRIPT;
+  }
+  applyStyles();
+  updateStats();
+  setPlaying(false);
+})();
+</script>
+</body>
+</html>
